@@ -20,13 +20,19 @@ With no key at all the app still works.
 
 ## What it does
 
-1. **Detect** (`backend/app/vision/detector.py`): finds drawn rectangles, rejects words and
-   filled blobs, merges duplicate outlines, keeps genuine nesting.
-2. **Classify** (`backend/app/vision/classifier.py`): binds a label above a field to that
-   field, infers the input type from the label, separates titles, labels and buttons.
+1. **Detect** (`backend/app/vision/detector.py`): finds drawn rectangles, including the thin
+   low-contrast lines of a screenshot (the stroke mask is Canny *or* ink, not Canny alone),
+   rejects words, glyph contours and long thin solid bars, keeps filled buttons, merges
+   duplicate outlines and keeps genuine nesting.
+2. **Classify** (`backend/app/vision/classifier.py`): joins words the OCR engine split apart
+   (`"Log !"` + `"In"` → `Log In`), binds a label above a field to that field, pairs a small
+   square with the word beside it as a checkbox, infers the input type from the label and
+   separates titles, labels and buttons.
 3. **Compose** (`backend/app/layout/structure.py`): builds the containment tree, groups rows
    and vertical bands, finds the page title, detects sidebars, and names the page type
-   (sign-in card, form, landing page, app dashboard, single card).
+   (sign-in card, form, landing page, app dashboard, single card). A form is recognised from
+   its controls even when the sketch draws no card outline around them, and links drawn under
+   the form (`Register | Lost your password?`) stay links under the form.
 4. **Render** (`backend/app/generator/site.py`): writes a semantic, responsive page with a
    small design system, real `<label>` elements, `autocomplete`, focus states and inline form
    validation. No absolute positioning: the page reflows instead of tracing the sketch.
@@ -86,6 +92,18 @@ Set `SESSION_SECRET` (32+ characters) and `COOKIE_SECURE=true` when hosting over
   The optional `provider` form field (`auto` by default) exists for server-side configuration
   only; the dashboard always sends `auto`.
 - `POST /api/site/export` — returns a zip with `index.html`, `style.css`, `script.js`.
+
+## Reference case
+
+The acceptance case is a real 720×574 login screenshot (thin grey lines, a filled blue button,
+a checkbox): Username and Password fields, Remember Me, a Log In button and a
+`Register | Lost your password?` row. It must come out as a centred sign-in card with a real
+form, working validation and those two links, at any viewport width. `TC-H01`–`TC-H05` replay
+that image's exact boxes and words, so the behaviour is guarded by tests rather than by eye.
+
+Generated type is sized in `rem` and `clamp()` and the stylesheet never sets
+`overflow-wrap: anywhere` or `word-break`, so a label can never break mid-word however narrow
+the viewport gets.
 
 ## Tests
 

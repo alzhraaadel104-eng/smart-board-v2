@@ -9,6 +9,7 @@ model.
 from __future__ import annotations
 
 import re
+import string
 
 FIELD_WORDS = {
     "email": ("email", "e-mail", "email address", "mail"),
@@ -76,6 +77,116 @@ def _horizontal_overlap(first, second):
     return max(0, right - left)
 
 
+PUNCTUATION = set(string.punctuation)
+LONE_PUNCTUATION = {"|", "!", "¦", "·", "•", "/", "\\", "~", "^", "`", "'"}
+
+
+def _repair_text(text):
+    """Undo the noise OCR adds to short UI labels.
+
+    A word split by a stray mark comes back as ``"Log ! In"``; a lone ``|``
+    between two links is a separator, not a word. Both are removed here so the
+    label reads the way the sketch was drawn.
+    """
+    tokens = _normalize(text).split()
+    if len(tokens) > 1:
+        kept = []
+        for position, token in enumerate(tokens):
+            bare = token.strip(string.punctuation)
+            if bare:
+                kept.append(token)
+                continue
+            if 0 < position < len(tokens) - 1:
+                continue
+            if token in LONE_PUNCTUATION:
+                continue
+            kept.append(token)
+        tokens = kept
+    return " ".join(tokens).strip()
+
+
+def _merge_fragments(items):
+    """Join pieces of one line that OCR reported as separate words.
+
+    EasyOCR splits short UI words at random (``"Log !"`` + ``"In"``). Merging
+    them back before classification is what lets the pair be recognized as a
+    button label instead of a heading plus a stray caption.
+    """
+    ordered = sorted(items, key=lambda item: (item["bbox"][1], item["bbox"][0]))
+    merged = []
+    for item in ordered:
+        box = item["bbox"]
+        target = None
+        for candidate in merged:
+            other = candidate["bbox"]
+            height = max(1, other[3] - other[1])
+            item_height = max(1, box[3] - box[1])
+            overlap = _vertical_overlap(other, box)
+            if overlap < min(height, item_height) * 0.6:
+                continue
+            center_gap = abs((other[1] + other[3]) / 2 - (box[1] + box[3]) / 2)
+            if center_gap > max(height, item_height) * 0.45:
+                continue
+            gap = box[0] - other[2]
+            if gap > max(6, height * 0.6):
+                continue
+            if box[0] < other[0] - 1:
+                continue
+            target = candidate
+            break
+        if target is None:
+            merged.append({
+                "text": _repair_text(item["text"]),
+                "bbox": list(box),
+                "confidence": item.get("confidence"),
+            })
+            continue
+        other = target["bbox"]
+        target["text"] = _repair_text(f"{target['text']} {item['text']}")
+        target["bbox"] = [min(other[0], box[0]), min(other[1], box[1]),
+                          max(other[2], box[2]), max(other[3], box[3])]
+        if item.get("confidence") and not target.get("confidence"):
+            target["confidence"] = item["confidence"]
+    return [item for item in merged if item["text"]]
+
+
+def _pair_checkboxes(elements, image_width):
+    """A small square with a word to its right is a checkbox with a label."""
+    for element in list(elements):
+        if element["type"] != "container" or element.get("text"):
+            continue
+        box = element["bbox"]
+        width = box[2] - box[0]
+        height = box[3] - box[1]
+        if width <= 0 or height <= 0:
+            continue
+        if not 0.7 <= width / height <= 1.5:
+            continue
+        if width > image_width * 0.09:
+            continue
+        best = None
+        for item in elements:
+            if item["type"] != "text" or not item.get("text"):
+                continue
+            item_box = item["bbox"]
+            center_y = (item_box[1] + item_box[3]) / 2
+            if not box[1] - height * 0.5 <= center_y <= box[3] + height * 0.5:
+                continue
+            gap = item_box[0] - box[2]
+            if gap < -2 or gap > height * 2.2:
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, item)
+        if best is None:
+            continue
+        item = best[1]
+        element["type"] = "checkbox"
+        element["role"] = "checkbox"
+        element["label"] = item["text"]
+        element["confidence"] = item.get("confidence")
+        elements.remove(item)
+
+
 def input_type_for_label(label):
     """Map a field label such as "Password" to an HTML input type."""
     key = _key(label)
@@ -134,6 +245,7 @@ def classify_layout(boxes, text_items, image_width, image_height):
         for item in text_items
         if _normalize(item.get("text"))
     ]
+    text_items = _merge_fragments(text_items)
 
     # A rectangle that is basically the same box as a recognized word is a word,
     # not a drawn control. Dropping it stops labels becoming empty inputs.
@@ -148,6 +260,11 @@ def classify_layout(boxes, text_items, image_width, image_height):
                 continue
             inter = overlap_w * overlap_h
             if inter / max(1, _area(item["bbox"])) > 0.7 and _area(box_bbox) <= _area(item["bbox"]) * 1.35:
+                is_text_shape = True
+                break
+            # A contour that lives inside a word is a glyph (the bowl of an
+            # "e", the gap in an "M"), not a drawn control.
+            if inter / max(1, _area(box_bbox)) > 0.6:
                 is_text_shape = True
                 break
         if not is_text_shape:
@@ -260,6 +377,7 @@ def classify_layout(boxes, text_items, image_width, image_height):
         role = _text_role(text, box, image_width, image_height, median_height)
         element["role"] = "card-title" if role == "heading" else "container"
 
+    _pair_checkboxes(elements, image_width)
     elements.sort(key=lambda element: (element["bbox"][1], element["bbox"][0]))
     return elements
 

@@ -350,3 +350,74 @@ def _decode(png_bytes):
     import numpy as np
 
     return np.array(Image.open(BytesIO(png_bytes)).convert("RGB"))
+
+
+# ------------------------------------ a clean UI screenshot (TC-H)
+# A real 720x574 login screenshot: thin grey lines, a filled blue button, a
+# checkbox, and OCR that split "Log In" in two. These are the coordinates the
+# detector and the OCR engine return for it, frozen here so the fixes that
+# made that page readable cannot silently regress.
+SHOT_BOXES = [
+    (116, 112, 488, 77),    # Username field
+    (114, 257, 490, 79),    # Password field
+    (488, 361, 116, 57),    # filled "Log In" button
+    (116, 368, 25, 25),     # Remember Me checkbox
+    (270, 372, 32, 19),     # a glyph contour inside the words "Remember Me"
+]
+
+SHOT_TEXT = [
+    {"text": "Username", "bbox": [112, 74, 240, 102], "confidence": 0.99},
+    {"text": "Password", "bbox": [112, 220, 232, 248], "confidence": 0.99},
+    {"text": "Remember Me", "bbox": [150, 366, 304, 392], "confidence": 0.97},
+    {"text": "Log !", "bbox": [504, 371, 561, 410], "confidence": 0.30},
+    {"text": "In", "bbox": [552, 376, 582, 400], "confidence": 0.99},
+    {"text": "Register", "bbox": [112, 546, 204, 574], "confidence": 0.98},
+    {"text": "Lost your password?", "bbox": [220, 543, 448, 572], "confidence": 0.79},
+]
+
+
+def _shot_elements():
+    return classify_layout(SHOT_BOXES, SHOT_TEXT, 720, 574)
+
+
+def test_TC_H01_words_split_by_ocr_are_joined_again():
+    elements = _shot_elements()
+    button = [element for element in elements if element["bbox"][0] == 488]
+    assert button, "the filled button should be detected"
+    assert button[0]["type"] == "button"
+    assert button[0]["text"] == "Log In"
+
+
+def test_TC_H02_a_glyph_inside_a_word_is_not_a_control():
+    bboxes = [element["bbox"] for element in _shot_elements()]
+    assert [270, 372, 302, 391] not in bboxes
+
+
+def test_TC_H03_a_square_with_a_word_beside_it_is_a_checkbox():
+    checkboxes = [element for element in _shot_elements() if element["type"] == "checkbox"]
+    assert len(checkboxes) == 1
+    assert checkboxes[0]["label"] == "Remember Me"
+    assert checkboxes[0]["bbox"] == [116, 368, 141, 393]
+
+
+def test_TC_H04_login_screenshot_becomes_a_working_login_page():
+    page = build_page(_shot_elements(), 720, 574)
+    assert page["archetype"] == "auth"
+    section = page["sections"][0]
+    fields = [block for block in section["blocks"] if block["kind"] == "field"]
+    assert [block["label"] for block in fields] == ["Username", "Password"]
+    assert [block["input_type"] for block in fields] == ["text", "password"]
+    assert [item["label"] for item in section["aux"]] == ["Register", "Lost your password?"]
+    site = render_site(page)
+    assert "<form" in site["html"]
+    assert 'type="checkbox"' in site["html"] and "Remember Me" in site["html"]
+    assert 'class="form-aux"' in site["html"]
+    assert "<title>Log In</title>" in site["html"]
+
+
+def test_TC_H05_generated_css_never_breaks_words_or_pins_type_in_pixels():
+    css = render_site(build_page(_shot_elements(), 720, 574))["css"]
+    assert "overflow-wrap: anywhere" not in css
+    assert "word-break" not in css
+    assert "clamp(" in css
+    assert ".field .field-error" in css

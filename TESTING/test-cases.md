@@ -59,12 +59,26 @@ Status: **Pass** (observed as expected), **Fail** (open defect), **Not run** (no
 | ID | Title | Preconditions | Steps | Test data | Expected result | Actual result | Status | Sev |
 |---|---|---|---|---|---|---|---|---|
 | TC-M01 | Sign-in screen looks professional | App running, signed out | Open the app at 1440×980 and inspect | — | Split layout, no placeholder text, readable type, working show/hide password | Reviewed in a headless Chrome screenshot: two-panel layout, brand, illustration, working form | Pass | M |
-| TC-M02 | Generated page renders in the preview | Signed in | Upload the login sketch, open Live site | login_form.png | A centred card with a title, two labelled fields and a primary button, rendered inside the preview | Reviewed: exactly that, no stray borders or floating text | Pass | C |
+| TC-M02 | Generated page renders in the preview | Signed in | Upload the login sketch, open Live site | login_form.png | A centred card with a title, two labelled fields and a primary button, rendered inside the preview | Reviewed: exactly that, no stray borders or floating text. Re-checked on her own 720×574 login screenshot (TC-H04): a centred sign-in card with a title, Username and Password, Remember Me, a Log In button and the two links under the form | Pass | C |
 | TC-M03 | A landing sketch becomes a landing page | Signed in | Upload a landing sketch | synthetic landing sketch | Header with brand and nav, hero title and lede, two buttons, feature cards in a grid, footer | Reviewed: as expected, second hero button renders as a secondary button | Pass | M |
 | TC-M04 | A dashboard sketch becomes an app layout | Signed in | Upload a dashboard sketch | synthetic dashboard sketch | Sidebar with nav, stat cards in a grid, content panels | Reviewed: sidebar + 4 stat cards + 2 panels + search field. The top bar renders as a card, which is acceptable but not ideal | Pass | m |
-| TC-M05 | Generated page survives a phone width | A generated page | Open the preview at 390 px | login sketch | Fields full width, no horizontal scroll, button full width | Reviewed at 430 px: the dashboard stacks to one column, the upload card and result card go full width, the generated login page renders full width with no horizontal scroll, the tab strip scrolls sideways | Pass | M |
+| TC-M05 | Generated page survives a phone width | A generated page | Open the preview at 390 px | login sketch | Fields full width, no horizontal scroll, button full width | Reviewed at 430 px, and again on her login screenshot at 390 px and at 320 px: no horizontal scroll, no word broken mid-word, the button drops to its own line at 320 px | Pass | M |
 | TC-M06 | A real hand-drawn photo works | A photo of a real sketch on paper | Upload it | user photo | Text read correctly, page generated | No handwriting sample available in the test environment | Not run | M |
-| TC-M07 | Patch applies to a clean clone | Fresh clone of the repo | `git checkout 418eb58`, then `git apply` the patch, then run the tests | patch file | Patch applies without conflicts, tests pass | To be re-run on the delivered zip | Not run | M |
+| TC-M07 | Patch applies to a clean clone | Fresh clone of the repo | `git checkout 418eb58`, then `git apply` the patch, then run the tests | patch file | Patch applies without conflicts, tests pass | Verified 8 December 2026: the patch applies to a clean `418eb58` checkout and all 66 tests pass there (one whitespace warning, no conflict) | Pass | M |
+
+## E. A clean UI screenshot (added 8 December 2026)
+
+She uploaded a real login screenshot (thin grey lines, filled blue button) and the page came out
+unreadable. These cases freeze the fixes. The automated tests replay the exact boxes and words the
+detector and OCR returned for that image, so no engine is needed to run them.
+
+| ID | Title | Preconditions | Steps | Test data | Expected result | Actual result | Status | Sev |
+|---|---|---|---|---|---|---|---|---|
+| TC-H01 | Words split by OCR are joined again | — | Classify the screenshot: OCR returned "Log !" and "In" on one line inside the button | 720×574 login screenshot | One `button` element with text `Log In` | As expected | Pass | C |
+| TC-H02 | A glyph inside a word is not a control | — | Classify; the detector also returned a 32×19 box inside the words "Remember Me" | same screenshot | No element at `[270,372,302,391]` | As expected | Pass | M |
+| TC-H03 | A square with a word beside it is a checkbox | — | Classify the 25×25 box next to "Remember Me" | same screenshot | One `checkbox` element, `label = Remember Me` | As expected | Pass | M |
+| TC-H04 | The login screenshot becomes a working login page | — | Compose and render | same screenshot | `archetype = auth`; fields Username (`text`) and Password (`password`); a checkbox; `Register` and `Lost your password?` as links under the form; a real `<form>` in the HTML | As expected | Pass | C |
+| TC-H05 | Generated CSS never breaks words or pins type in pixels | A generated site | Render the CSS | login page | No `overflow-wrap: anywhere`, no `word-break`, type scales with `clamp()`, field errors styled on `.field .field-error` | As expected | Pass | C |
 
 ## Coverage summary
 
@@ -76,7 +90,7 @@ Status: **Pass** (observed as expected), **Fail** (open defect), **Not run** (no
 | R4 upload limits | TC-U02 to U06 | yes |
 | R5 no configuration needed | TC-U08, U09 | yes |
 | R6 complete page output | TC-U07, TC-G08, TC-G09 | yes |
-| R7 real responsive layout | TC-G01, G03, G04, G05, G06, M02, M03 | partly (visual cases manual) |
-| R8 the page runs | TC-M02, TC-M05 | partly (visual cases manual) |
+| R7 real responsive layout | TC-G01, G03, G04, G05, G06, H04, H05, M02, M03 | partly (visual cases manual) |
+| R8 the page runs | TC-H04, M02, M05 | partly (visual cases manual) |
 | R9 download | TC-G09, TC-G08 | yes |
 | R10 graceful failures | TC-U03, U04, U05, U06, U10, TC-G07 | yes |

@@ -30,9 +30,10 @@ MIN_ANALYSIS_SIDE = 320
 
 MIN_BORDER_SUPPORT = 0.045
 MAX_TEXT_BLOB_DENSITY = 0.22
-MAX_SOLID_FILL_DENSITY = 0.72
 MAX_TEXT_BLOB_HEIGHT_RATIO = 0.06
-MIN_RECTANGLE_RATIO = 0.95
+SOLID_BAR_DENSITY = 0.5
+SOLID_BAR_ASPECT = 4.0
+MIN_RECTANGLE_RATIO = 0.90
 MAX_RECTANGLE_RATIO = 1.55
 MAX_SKEW_DEGREES = 12.0
 DUPLICATE_IOU = 0.62
@@ -121,11 +122,15 @@ def _masks(image_rgb):
     ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     edges = cv2.Canny(gray, 40, 130)
     edges = cv2.dilate(edges, np.ones((2, 2), np.uint8), iterations=1)
-    return ink, edges
+    # Canny misses a thin low-contrast line, which is exactly what a clean UI
+    # screenshot is made of. The ink mask catches it, so both are used together.
+    strokes = cv2.bitwise_or(edges, ink)
+    strokes = cv2.dilate(strokes, np.ones((2, 2), np.uint8), iterations=1)
+    return ink, strokes
 
 
 def _border_support(edge_mask, x, y, width, height):
-    """Mean edge density along the four borders of a candidate box."""
+    """Mean stroke density along the four borders of a candidate box."""
     thickness = max(2, int(round(min(width, height) * 0.06)))
     height_px, width_px = edge_mask.shape[:2]
     x2, y2 = min(x + width, width_px), min(y + height, height_px)
@@ -220,11 +225,14 @@ def detect_rectangles(image_rgb):
 
         # A word or a paragraph drawn on the page looks like a dense little box.
         density = _interior_ink(ink, x, y, box_width, box_height)
-        if density > MAX_SOLID_FILL_DENSITY:
-            # A control is drawn as an outline. A solid block is a marker stroke,
-            # a filled icon or a scribbled word, not a control.
+        if (density > MAX_TEXT_BLOB_DENSITY
+                and box_height < height * MAX_TEXT_BLOB_HEIGHT_RATIO
+                and aspect_ratio >= 2.0):
+            # Wide, short and packed with ink: a word, not a drawn control.
             continue
-        if density > MAX_TEXT_BLOB_DENSITY and box_height < height * MAX_TEXT_BLOB_HEIGHT_RATIO:
+        if density > SOLID_BAR_DENSITY and aspect_ratio >= SOLID_BAR_ASPECT:
+            # A long, thin, solid bar is a rule line or a scribbled word. A
+            # filled button is squarer than this, so it survives.
             continue
 
         candidates.append((int(x), int(y), int(box_width), int(box_height)))

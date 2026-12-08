@@ -189,3 +189,73 @@ All twelve are fixed in the delivered build and each is guarded by a named test 
 Known open gaps (not defects, recorded as risks in the test plan): real handwriting has not been
 tested with a physical sample, the optional vision providers were not exercised against a live API,
 and the generated page at a phone width was reviewed once at 430 px (TC-M05) but not on a physical device.
+
+## D-13 — A thin grey line was invisible, so the form lost its fields
+
+| | |
+|---|---|
+| **Severity** | C |
+| **Found by** | TC-H04 (her login screenshot, 8 December 2026) |
+| **Steps** | Upload the screenshot → open Live site |
+| **Expected** | A sign-in card with two fields, a checkbox and a button |
+| **Actual (before)** | The rebuilt pipeline returned **one** box for the whole image, classified seven loose words, called the page a landing page and titled it `Log !`. Both input fields, the card outline and the checkbox had been thrown away. |
+| **Root cause** | `detector._border_support` measured support on the Canny edge mask only. A 1 px light-grey line in a clean screenshot never reaches Canny's gradient threshold, so the perimeter test rejected the fields: `border reject (117,260,484,73)`, `border reject (117,114,484,72)`. |
+| **Fix** | `_masks` now returns a stroke mask that is Canny **or** the ink mask, dilated, and the perimeter test reads that. Thin low-contrast outlines count as drawn borders. |
+| **After** | Both fields, the button and the checkbox are detected on her screenshot. |
+| **Guarded by** | TC-H04, TC-M02 |
+
+## D-14 — A filled button was rejected as a "solid blob"
+
+| | |
+|---|---|
+| **Severity** | C |
+| **Found by** | TC-H04 |
+| **Steps** | Upload the screenshot; look for the blue "Log In" button |
+| **Expected** | A primary button |
+| **Actual (before)** | `solid reject (488,361,115,56)`. With no button on the page the archetype fell back to `landing`, so a login form was rendered as a landing page. |
+| **Root cause** | The rule that drops word blobs rejected *any* densely filled box, and a filled button is exactly that. |
+| **Fix** | The blob rule is now "wide, short and packed with ink" (`aspect >= 2`, height < 6 % of the page) for text, plus a narrower rule for long thin solid bars (`aspect >= 4`, density > 0.5). A filled button is squarer than that, so it survives. |
+| **After** | The button is detected and the page is composed as `auth`. |
+| **Guarded by** | TC-G10, TC-H04 |
+
+## D-15 — One word, two fragments: "Log !" and "In"
+
+| | |
+|---|---|
+| **Severity** | M |
+| **Found by** | TC-H04 |
+| **Steps** | Upload the screenshot; read the button and the page title |
+| **Expected** | A button labelled "Log In" |
+| **Actual (before)** | The button box took the word `In`, the fragment `Log !` became a heading, and the page title became `Log !`. |
+| **Root cause** | OCR splits short UI words at random and nothing joined them back before classification. |
+| **Fix** | `classifier._merge_fragments` joins items that share a line (vertical overlap ≥ 60 %, centres within 45 % of the line height, gap ≤ 0.6 × height), and `_repair_text` removes a stray punctuation mark that sits between two words. |
+| **After** | One text item, `Log In`, inside the button box → a real `button`. |
+| **Guarded by** | TC-H01, TC-H04 |
+
+## D-16 — A glyph became a control, and the checkbox lost its label
+
+| | |
+|---|---|
+| **Severity** | M |
+| **Found by** | TC-H04 |
+| **Steps** | Upload the screenshot; look at the "Remember Me" row |
+| **Expected** | A checkbox with its label |
+| **Actual (before)** | A stray empty 32×19 container inside the words "Remember Me", the checkbox itself kept as an empty container, and "Remember Me" rendered as a loose paragraph. |
+| **Root cause** | The word filter only dropped a box when it *contained* most of a word's area; a contour drawn inside a word survived. Nothing paired a small square with the word beside it. |
+| **Fix** | A box that is itself ≥ 60 % inside a word's bbox is dropped as a glyph. `_pair_checkboxes` turns a near-square small box (0.7–1.5 ratio, ≤ 9 % of the page width) with a word to its right into a `checkbox` carrying that word as its label. |
+| **After** | One `checkbox` element, label `Remember Me`, rendered as `<input type="checkbox">` inside the form. |
+| **Guarded by** | TC-H02, TC-H03, TC-H04 |
+
+## D-17 — Field errors were grey, not red
+
+| | |
+|---|---|
+| **Severity** | t |
+| **Found by** | TC-H05 (validation screenshot of the generated login page) |
+| **Steps** | Submit the generated login form empty |
+| **Expected** | Red "This field is required." under each field |
+| **Actual (before)** | The message rendered in muted grey: `.card p` (0,1,1) outranked `.field-error` (0,1,0). |
+| **Fix** | The rule is now `.field .field-error`, which outranks the card paragraph rule. |
+| **After** | Both messages render in the danger colour. |
+| **Guarded by** | TC-H05 |
+

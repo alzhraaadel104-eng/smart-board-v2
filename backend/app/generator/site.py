@@ -212,7 +212,7 @@ main { flex: 1; }
 .field input:hover { border-color: #cdd5e1; }
 .field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .field input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 4px rgba(180, 35, 24, 0.1); }
-.field-error { margin: 0; font-size: 0.8125rem; color: var(--danger); }
+.field .field-error { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--danger); }
 
 /* ---------- buttons ---------- */
 .button {
@@ -243,6 +243,42 @@ main { flex: 1; }
 .button-secondary:hover { background: #f8fafc; box-shadow: var(--shadow-sm); }
 
 .form .button { width: 100%; margin-top: 4px; }
+
+.form-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.form-row .button { width: auto; margin-top: 0; }
+.form-row .checkbox { flex: 1 1 auto; }
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9375rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.form-aux {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  justify-content: center;
+  margin: clamp(16px, 2vw, 20px) 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+
+.form-aux a { color: var(--accent-strong); font-weight: 500; }
 
 /* ---------- status ---------- */
 .form-status {
@@ -402,6 +438,19 @@ JAVASCRIPT = """\
     });
   }
 
+  // Links the sketch drew but did not give a destination still respond, so the
+  // page never feels dead. Point them at your own pages in index.html.
+  document.querySelectorAll('.form-aux a[href="#"]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      const status = document.querySelector('.form-status');
+      if (!status) return;
+      status.removeAttribute('data-tone');
+      status.textContent = link.textContent + ' is not wired up yet.';
+      status.hidden = false;
+    });
+  });
+
   document.querySelectorAll('.site-nav a[href^="#"]').forEach((link) => {
     link.addEventListener('click', () => {
       const target = document.querySelector(link.getAttribute('href'));
@@ -429,10 +478,24 @@ def _render_field(block, ids):
     )
 
 
+def _render_checkbox(block, ids):
+    name = ids.take(block.get("name"), "checkbox")
+    label = escape(block.get("label", "Option"))
+    checked = " checked" if block.get("checked") else ""
+    return (
+        '<label class="checkbox" for="' + name + '">'
+        f'<input id="{name}" name="{name}" type="checkbox"{checked}>'
+        f'<span>{label}</span>'
+        "</label>"
+    )
+
+
 def _render_block(block, ids, level):
     kind = block.get("kind")
     if kind == "field":
         return _render_field(block, ids)
+    if kind == "checkbox":
+        return _render_checkbox(block, ids)
     if kind == "button":
         label = escape(block.get("label", "Continue"))
         return f'<button class="button" type="button">{label}</button>'
@@ -446,6 +509,8 @@ def _render_block(block, ids, level):
         return f'<div class="media" role="img" aria-label="{caption}">{caption}</div>'
     if kind == "row":
         children = "".join(_render_block(child, ids, level) for child in block.get("blocks", []))
+        if block.get("style") == "split":
+            return f'<div class="form-row">{children}</div>'
         return f'<div class="grid" style="--columns: {max(1, int(block.get("columns", 2)))}">{children}</div>'
     if kind in {"group", "section", "form-card"}:
         return _render_card(block, ids, level)
@@ -487,6 +552,13 @@ def _render_section(section, ids, level):
     if kind == "form-card":
         header = f'<div class="card-header"><h1>{escape(title)}</h1></div>' if title else ""
         body = _form_blocks(blocks, ids, level)
+        aux = section.get("aux") or []
+        if aux:
+            links = "".join(
+                f'<a href="{escape(item.get("href") or "#")}">{escape(item.get("label") or "")}</a>'
+                for item in aux if item.get("label")
+            )
+            body += f'<p class="form-aux">{links}</p>'
         return f'<section class="card">{header}{body}</section>'
 
     has_fields = any(block.get("kind") == "field" for block in blocks)

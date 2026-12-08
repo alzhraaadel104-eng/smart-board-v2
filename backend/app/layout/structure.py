@@ -9,6 +9,8 @@ whether the sketch is a sign-in card, a form, a landing page or a dashboard.
 
 from __future__ import annotations
 
+import re
+
 from app.vision.classifier import input_type_for_label, slugify
 
 FULL_PAGE_AREA_RATIO = 0.94
@@ -108,7 +110,7 @@ def _group_rows(indices, elements):
                 continue
             # A sidebar or a hero block is its own row; it is not a column that
             # sits beside the short elements that happen to share its height.
-            if row_height > height * 2.2 or height > row_height * 2.2:
+            if row_height > height * 2.8 or height > row_height * 2.8:
                 continue
             row["items"].append(index)
             row["bbox"] = _union(row_bbox, bbox)
@@ -143,6 +145,11 @@ def _group_bands(indices, elements, image_height):
 
 def _text_like(element):
     return element["type"] == "text" and element.get("text")
+
+
+def _split_links(text):
+    """"Register | Lost your password?" is two links, not one sentence."""
+    return [piece.strip() for piece in re.split(r"[|¦·•]", str(text or "")) if piece.strip()]
 
 
 def _pick_title(indices, elements):
@@ -204,6 +211,16 @@ class _Composer:
     # -- blocks ---------------------------------------------------------
     def block_for(self, index, level):
         element = self.elements[index]
+        if element["type"] == "checkbox":
+            label = (element.get("label") or element.get("text") or "").strip()
+            if not label:
+                return {"kind": "spacer"}
+            return {
+                "kind": "checkbox",
+                "label": label,
+                "name": slugify(label, "checkbox"),
+                "checked": False,
+            }
         if element["type"] == "button":
             label = (element.get("text") or "").strip() or "Continue"
             return {"kind": "button", "label": label, "variant": "primary"}
@@ -284,7 +301,13 @@ class _Composer:
                 blocks.append(row_blocks[0])
                 continue
             columns = max(columns, len(row_blocks))
-            blocks.append({"kind": "row", "columns": len(row_blocks), "blocks": row_blocks})
+            entry = {"kind": "row", "columns": len(row_blocks), "blocks": row_blocks}
+            kinds = {block["kind"] for block in row_blocks}
+            if "checkbox" in kinds and "button" in kinds:
+                # A checkbox on the left and its action on the right read as one
+                # line, not as two equal columns.
+                entry["style"] = "split"
+            blocks.append(entry)
         return blocks, ("grid" if columns > 1 else "stack")
     # -- chrome ---------------------------------------------------------
     def _header_from_band(self, band):
@@ -332,6 +355,78 @@ class _Composer:
         return {"title": title or "Menu", "links": links[:8]}
 
     # -- page -----------------------------------------------------------
+    def _subtree(self, index):
+        found = [index]
+        for child in self.children.get(index, []):
+            found.extend(self._subtree(child))
+        return found
+
+    def _first_button_label(self, block):
+        if block.get("kind") == "button" and block.get("label"):
+            return block["label"]
+        for child in block.get("blocks", []):
+            label = self._first_button_label(child)
+            if label:
+                return label
+        return ""
+
+    def _form_section(self, card_root):
+        """Build the form card plus the links that sit underneath it.
+
+        A drawn card outline is a gift, not a requirement: when the sketch has
+        no outline the controls themselves define the form.
+        """
+        control_types = {"input", "button", "checkbox"}
+        margin = self.height * 0.03
+        if card_root is not None:
+            section = self.group_block(card_root, 2)
+            region = list(self.elements[card_root]["bbox"])
+            inside = set(self._subtree(card_root))
+        else:
+            region = None
+            for index, element in enumerate(self.elements):
+                if element["type"] not in control_types:
+                    continue
+                bbox = element["bbox"]
+                region = list(bbox) if region is None else _union(region, bbox)
+            indices = []
+            if region is not None:
+                for index in self.roots:
+                    bbox = self.elements[index]["bbox"]
+                    center_x = (bbox[0] + bbox[2]) / 2
+                    center_y = (bbox[1] + bbox[3]) / 2
+                    if not region[0] - margin <= center_x <= region[2] + margin:
+                        continue
+                    if not region[1] - margin <= center_y <= region[3] + margin:
+                        continue
+                    indices.append(index)
+            blocks, layout = self.compose_blocks(indices, 2)
+            section = {
+                "kind": "form-card",
+                "title": "",
+                "blocks": _merge_paragraphs(_merge_headings(blocks)),
+                "layout": layout,
+            }
+            inside = set(indices)
+        aux = []
+        if region is not None:
+            for index in self.roots:
+                if index in inside:
+                    continue
+                element = self.elements[index]
+                if element["type"] != "text":
+                    continue
+                text = (element.get("text") or "").strip()
+                if not text or element["bbox"][1] < region[3] - margin:
+                    continue
+                for piece in _split_links(text):
+                    if piece not in [item["label"] for item in aux]:
+                        aux.append({"label": piece, "href": "#", "x": element["bbox"][0]})
+        aux.sort(key=lambda item: item["x"])
+        for item in aux:
+            item.pop("x", None)
+        return section, aux
+
     def build(self):
         self.parents, self.children, roots = _build_tree(self.elements, self.page_area)
         if not self.elements:
@@ -348,6 +443,7 @@ class _Composer:
         inputs = [e for e in self.elements if e["type"] == "input"]
         buttons = [e for e in self.elements if e["type"] == "button"]
         has_password = any((e.get("input_type") == "password") for e in inputs)
+        self.roots = list(roots)
 
         # A tall, narrow, left-hand box is a sidebar: the rest of the sketch is
         # the content area, not a column beside it.
@@ -365,6 +461,7 @@ class _Composer:
         if sidebar_index is not None:
             sidebar = self._sidebar_from(sidebar_index)
             roots = [index for index in roots if index != sidebar_index]
+            self.roots = list(roots)
 
         card_root = None
         for index in roots:
@@ -382,7 +479,10 @@ class _Composer:
         footer = None
         bands = _group_bands(roots, self.elements, self.height)
 
-        if inputs and buttons and card_root is not None:
+        # Two fields, or any password field, is a form whatever outline the
+        # sketch happens to draw around it.
+        form_like = bool(inputs) and (has_password or len(inputs) >= 2 or (card_root is not None and bool(buttons)))
+        if form_like:
             archetype = "auth" if has_password else "form"
         elif sidebar is not None:
             archetype = "app"
@@ -394,10 +494,15 @@ class _Composer:
             archetype = "generic"
 
         if archetype in {"auth", "form"}:
-            section = self.group_block(card_root, 2)
+            section, aux = self._form_section(card_root)
             section["kind"] = "form-card"
+            title = section.get("title") or ""
+            if not title:
+                title = self._first_button_label(section) or ("Sign in" if has_password else "Form")
+            section["title"] = title
+            if aux:
+                section["aux"] = aux
             sections = [section]
-            title = section.get("title") or ("Sign in" if has_password else "Form")
         else:
             if bands:
                 first = bands[0]
